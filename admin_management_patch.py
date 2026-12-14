@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
@@ -19,6 +19,7 @@ class ClientRatePatchIn(BaseModel):
     line_limit_enabled: Optional[bool] = None
     line_limit: Optional[int] = None
     voice_node: Optional[str] = None
+    jitter_buffer_mode: Optional[Literal["off", "light", "strong"]] = None
 
 
 class TerminationGroupPatchIn(BaseModel):
@@ -309,6 +310,7 @@ def install(app, main, db, compat):
                 raise HTTPException(400, str(exc)) from exc
         conn = db.get_conn()
         try:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM client_rates WHERE id = ?", (rid,)).fetchone()
             if row is None:
                 raise HTTPException(404, "Тариф не найден")
@@ -323,6 +325,7 @@ def install(app, main, db, compat):
                 fields["line_limit_enabled"] = next_enabled
             if "line_limit" in fields:
                 fields["line_limit"] = next_limit
+            term = None
             if "terminator_id" in fields:
                 term = db.get_terminator(conn, fields["terminator_id"])
                 if term is None:
@@ -333,6 +336,16 @@ def install(app, main, db, compat):
                 same_direction = db.direction_matches(term["destination_name"], next_destination)
                 if not (same_prefix or same_direction):
                     raise HTTPException(400, "Этот терминатор не похож на то же направление/префикс")
+            jitter_mode = fields.get("jitter_buffer_mode", row["jitter_buffer_mode"])
+            if jitter_mode != "off":
+                next_node = fields.get("voice_node", row["voice_node"])
+                if term is None:
+                    term = db.get_terminator(conn, row["terminator_id"])
+                is_audio = term is not None and db.normalize_terminator_mode(term["route_mode"]) == "audio"
+                if next_node != "third" or is_audio:
+                    if "jitter_buffer_mode" in fields:
+                        raise HTTPException(400, "Jitter buffer доступен для SIP-роутов на третьем сервере")
+                    fields["jitter_buffer_mode"] = "off"
             sets = ", ".join(f"{key} = ?" for key in fields)
             cur = conn.execute(f"UPDATE client_rates SET {sets} WHERE id = ?", (*fields.values(), rid))
             conn.commit()

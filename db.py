@@ -343,6 +343,11 @@ def init_db() -> None:
         conn.execute("ALTER TABLE client_rates ADD COLUMN client_tech_prefix TEXT NOT NULL DEFAULT ''")
     if "billing_cycle" not in cols:
         conn.execute("ALTER TABLE client_rates ADD COLUMN billing_cycle TEXT NOT NULL DEFAULT '1/1'")
+    if "jitter_buffer_mode" not in cols:
+        conn.execute(
+            "ALTER TABLE client_rates ADD COLUMN jitter_buffer_mode TEXT NOT NULL DEFAULT 'off' "
+            "CHECK (jitter_buffer_mode IN ('off', 'light', 'strong'))"
+        )
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_crates_client_tech "
         "ON client_rates(client_id, client_tech_prefix, prefix)"

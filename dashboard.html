@@ -315,6 +315,13 @@
     <label>Цена продажи за минуту (в валюте)</label><input id="crs-sell" type="number" step="0.0001" min="0" required>
     <label>Billing cycle</label><select id="crs-cycle"><option value="1/1">1/1</option><option value="6/6">6/6</option><option value="12/6">12/6</option><option value="60/1">60/1</option></select>
     <label>Голосовой сервер</label><select id="crs-voice-node" required></select>
+    <label for="crs-jitter-buffer">Jitter buffer</label>
+    <select id="crs-jitter-buffer" aria-describedby="crs-jitter-buffer-hint">
+      <option value="off">Выкл.</option>
+      <option value="light">Лёгкий</option>
+      <option value="strong">Усиленный</option>
+    </select>
+    <div id="crs-jitter-buffer-hint" class="mut" style="margin:-6px 0 14px"></div>
     <div class="whitelist-actions">
       <button type="button" class="ghost" id="crs-a-whitelist" onclick="openRouteNumberWhitelist('a')">+ A whitelist</button>
       <button type="button" class="ghost" id="crs-b-whitelist" onclick="openRouteNumberWhitelist('b')">+ B whitelist</button>
@@ -717,6 +724,8 @@ function openRouteSettings(id) {
     `<option value="${esc(node.id)}">${esc(node.name)} · ${esc(node.public_ip)}</option>`
   ).join('');
   voiceNodeSelect.value = route.voice_node || 'primary';
+  document.getElementById('crs-jitter-buffer').value = route.jitter_buffer_mode || 'off';
+  syncRouteJitterBuffer();
   document.getElementById('crs-line-limit-enabled').checked = Boolean(Number(route.line_limit_enabled || 0));
   document.getElementById('crs-line-limit').value = Number(route.line_limit || 0) || 5;
   syncRouteLineLimit();
@@ -732,6 +741,22 @@ function syncRouteLineLimit() {
 }
 
 document.getElementById('crs-line-limit-enabled').addEventListener('change', syncRouteLineLimit);
+
+function syncRouteJitterBuffer() {
+  const mode = document.getElementById('crs-jitter-buffer');
+  const terminatorId = Number(document.getElementById('crs-term').value);
+  const terminator = termList.find(t => Number(t.id) === terminatorId);
+  const available = document.getElementById('crs-voice-node').value === 'third' &&
+    terminator && (terminator.route_mode || 'sip') === 'sip';
+  mode.disabled = !available;
+  if (!available) mode.value = 'off';
+  document.getElementById('crs-jitter-buffer-hint').textContent = available
+    ? 'Для новых звонков по этому роуту. Усиленный режим добавляет больше задержки.'
+    : 'Доступно для SIP-роутов на третьем сервере.';
+}
+
+document.getElementById('crs-voice-node').addEventListener('change', syncRouteJitterBuffer);
+document.getElementById('crs-term').addEventListener('change', syncRouteJitterBuffer);
 
 function routeWhitelistConfig(route, kind) {
   const prefix = kind === 'a' ? 'a_number' : 'b_number';
@@ -803,6 +828,7 @@ document.getElementById('route-settings-form').addEventListener('submit', async 
       sell_rate_cents: inputMoneyUnits('crs-sell', 'Цена продажи'),
       billing_cycle: document.getElementById('crs-cycle').value,
       voice_node: document.getElementById('crs-voice-node').value,
+      jitter_buffer_mode: document.getElementById('crs-jitter-buffer').value,
       line_limit_enabled: document.getElementById('crs-line-limit-enabled').checked,
       line_limit: parseInt(document.getElementById('crs-line-limit').value || '0', 10)
     });

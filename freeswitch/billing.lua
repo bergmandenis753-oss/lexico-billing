@@ -276,6 +276,7 @@ if route_mode == "sip" and outbound_caller_id ~= "" then
 end
 
 local audio_answer_epoch = 0
+local jitter_buffers = {light = "40:120", strong = "60:200"}
 if session:ready() then
   session:execute("set", "api_on_answer=luarun /etc/freeswitch/scripts/billing_mark_answer.lua " .. uuid)
   session:execute("set", "execute_on_answer=sched_hangup +" .. max_seconds .. " normal_clearing")
@@ -290,6 +291,18 @@ if session:ready() then
       session:hangup("NORMAL_CLEARING")
     end
   else
+    if VOICE_NODE == "third" and jstr(body, "voice_node") == "third" then
+      local jitter_mode = jstr(body, "jitter_buffer_mode") or "off"
+      local buffer = jitter_buffers[jitter_mode]
+      if buffer then
+        -- Export to the outbound leg and set the inbound leg's defaults for
+        -- late RTP negotiation. The app also covers already negotiated RTP.
+        session:execute("export", "rtp_jitter_buffer_during_bridge=true")
+        session:execute("export", "jitterbuffer_msec=" .. buffer)
+        session:execute("jitterbuffer", buffer)
+        freeswitch.consoleLog("info", "[billing] jitter buffer " .. jitter_mode .. " call_uuid=" .. uuid .. "\n")
+      end
+    end
     freeswitch.consoleLog("info", "[billing] bridge " .. bridge_target .. "\n")
     session:execute("bridge", bridge_target)
   end

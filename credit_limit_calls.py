@@ -197,6 +197,11 @@ def install_call_routes(app, main, db):
                 "sell_billing_cycle": db.normalize_billing_cycle(rate["billing_cycle"]),
                 "cost_billing_cycle": db.normalize_billing_cycle(route["billing_cycle"]),
                 "route_mode": route_mode,
+                "jitter_buffer_mode": (
+                    rate["jitter_buffer_mode"]
+                    if incoming_node == rate["voice_node"] == "third" and route_mode == "sip"
+                    else "off"
+                ),
                 "audio_asset": audio_asset,
                 "gateway_name": gateway_name,
                 "route_ip": route_ip,
