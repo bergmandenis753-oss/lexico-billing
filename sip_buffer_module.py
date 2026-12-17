@@ -11,15 +11,20 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
+import secrets
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 
 DEFAULT_NODE_KEY = "salesrender-edge-1"
+AI_VOICE_NODE = "ai-voice-third"
+AI_VOICE_DID = "4949215919020"
+AI_VOICE_URI = "sips:proj_mjhDDFKMc8Q3lWGr371T7zr4@sip.api.openai.com:5061"
 
 
 def database_path(billing_db_module) -> Path:
@@ -76,6 +81,14 @@ def init_schema(billing_db_module) -> None:
                 ON sip_buffer_routes(node_id, active);
             CREATE UNIQUE INDEX IF NOT EXISTS idx_sip_buffer_routes_number
                 ON sip_buffer_routes(node_id, inbound_number);
+
+            CREATE TABLE IF NOT EXISTS sip_buffer_assistant_profiles (
+                route_id     INTEGER PRIMARY KEY REFERENCES sip_buffer_routes(id) ON DELETE CASCADE,
+                greeting     TEXT NOT NULL DEFAULT '',
+                instructions TEXT NOT NULL DEFAULT '',
+                knowledge    TEXT NOT NULL DEFAULT '',
+                handoff      TEXT NOT NULL DEFAULT ''
+            );
             """
         )
         conn.commit()
@@ -149,6 +162,43 @@ class RouteIn(BaseModel):
     active: bool = False
 
 
+class AssistantProfile(BaseModel):
+    greeting: str = Field(default="", max_length=600)
+    instructions: str = Field(default="", max_length=5000)
+    knowledge: str = Field(default="", max_length=10000)
+    handoff: str = Field(default="", max_length=2000)
+
+
+def _assistant_route_id(conn, route_id=None):
+    row = conn.execute(
+        """SELECT r.id FROM sip_buffer_routes r
+            JOIN sip_buffer_nodes n ON n.id = r.node_id
+           WHERE n.node_key = ? AND r.inbound_number = ? AND r.destination_uri = ?""",
+        (AI_VOICE_NODE, AI_VOICE_DID, AI_VOICE_URI),
+    ).fetchone()
+    if row is None or (route_id is not None and row["id"] != route_id):
+        raise HTTPException(404, "Настройки доступны для тестового маршрута AI Voice")
+    return row["id"]
+
+
+def _assistant_profile(conn, route_id):
+    row = conn.execute(
+        """SELECT greeting, instructions, knowledge, handoff
+             FROM sip_buffer_assistant_profiles WHERE route_id = ?""",
+        (route_id,),
+    ).fetchone()
+    return AssistantProfile(**dict(row)) if row else AssistantProfile()
+
+
+def _check_assistant_reader(request):
+    token = os.environ.get("AI_VOICE_PROFILE_TOKEN", "")
+    supplied = request.headers.get("Authorization", "")
+    if not token or not secrets.compare_digest(
+        supplied.encode(), f"Bearer {token}".encode()
+    ):
+        raise HTTPException(401, "Invalid profile token")
+
+
 def _payload(conn):
     nodes = [dict(row) for row in conn.execute(
         "SELECT * FROM sip_buffer_nodes ORDER BY active DESC, name, id"
@@ -165,6 +215,11 @@ def _payload(conn):
         route["active"] = bool(route["active"])
         route["originator_ip_list"] = route["originator_ips"].splitlines()
         route["bridge_target"] = f"sofia/external/{route['destination_uri']}"
+        route["assistant_settings"] = (
+            route["node_key"] == AI_VOICE_NODE
+            and route["inbound_number"] == AI_VOICE_DID
+            and route["destination_uri"] == AI_VOICE_URI
+        )
     return {"nodes": nodes, "routes": routes, "database": "isolated"}
 
 
@@ -194,6 +249,45 @@ def install(app, main, billing_db_module, base_path: Path) -> None:
             return _payload(conn)
         finally:
             conn.close()
+
+    @app.get(
+        "/api/sip-buffer/routes/{route_id}/assistant",
+        dependencies=main.ADMIN_AUTH,
+    )
+    def get_assistant_profile(route_id: int, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with closing(get_conn(billing_db_module)) as conn:
+            return _assistant_profile(conn, _assistant_route_id(conn, route_id))
+
+    @app.put(
+        "/api/sip-buffer/routes/{route_id}/assistant",
+        dependencies=main.ADMIN_WRITE_AUTH,
+    )
+    def update_assistant_profile(route_id: int, data: AssistantProfile, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        values = {name: value.strip() for name, value in data.model_dump().items()}
+        with closing(get_conn(billing_db_module)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            _assistant_route_id(conn, route_id)
+            conn.execute(
+                """INSERT INTO sip_buffer_assistant_profiles
+                         (route_id, greeting, instructions, knowledge, handoff)
+                   VALUES (:route_id, :greeting, :instructions, :knowledge, :handoff)
+                   ON CONFLICT(route_id) DO UPDATE SET
+                       greeting = excluded.greeting,
+                       instructions = excluded.instructions,
+                       knowledge = excluded.knowledge,
+                       handoff = excluded.handoff""",
+                {"route_id": route_id, **values},
+            )
+        return AssistantProfile(**values)
+
+    @app.get("/api/ai-voice/pilot-profile")
+    def get_voice_service_profile(request: Request, response: Response):
+        _check_assistant_reader(request)
+        response.headers["Cache-Control"] = "no-store"
+        with closing(get_conn(billing_db_module)) as conn:
+            return _assistant_profile(conn, _assistant_route_id(conn))
 
     @app.post("/api/sip-buffer/nodes", dependencies=main.ADMIN_WRITE_AUTH)
     def create_node(data: NodeIn):
