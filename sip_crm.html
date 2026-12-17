@@ -19,11 +19,32 @@
 </main>
 <dialog id="route-dlg"><h3 id="route-title">Новый маршрут</h3><form id="route-form"><input id="route-id" type="hidden"><label>Буферный сервер</label><select id="route-node" required></select><label>Название маршрута</label><input id="route-name" required placeholder="Lexico → SalesRender KZ"><label>Originator</label><input id="route-originator" required placeholder="Lexico"><label>Разрешённые IP originator, по одному в строке</label><textarea id="route-ips" required placeholder="195.219.39.9&#10;195.219.39.14"></textarea><label>Входящий номер</label><input id="route-number" required inputmode="numeric" placeholder="77780032650"><label>Terminator</label><input id="route-terminator" required placeholder="SalesRender"><label>SIP URI terminator</label><input id="route-uri" required placeholder="sip:login@domain"><div class="mut" style="margin:-6px 0 14px">Формат SalesRender <span class="mono">sip:{login}:{domain}</span> автоматически преобразуется в стандартный <span class="mono">sip:login@domain</span>.</div><label>Комментарий</label><textarea id="route-notes" placeholder="Назначение маршрута, контакт клиента"></textarea><label class="check"><input id="route-active" type="checkbox"><span>Включить маршрут для новых звонков после сохранения и синхронизации.</span></label><div class="dialog-actions"><button id="route-delete" type="button" class="danger push-left" hidden>Удалить</button><button type="button" class="ghost" onclick="routeDlg.close()">Отмена</button><button type="submit">Сохранить</button></div></form></dialog>
 <dialog id="node-dlg"><h3 id="node-title">Новый буферный сервер</h3><form id="node-form"><input id="node-id" type="hidden"><label>Название</label><input id="node-name" required placeholder="SalesRender Buffer"><label>Ключ конфигурации</label><input id="node-key" required pattern="[a-z0-9][a-z0-9_-]+" placeholder="salesrender-edge-1"><label>Публичный IP</label><input id="node-ip" placeholder="165.245.208.124"><label>Комментарий</label><textarea id="node-notes"></textarea><label class="check"><input id="node-active" type="checkbox" checked><span>Сервер активен и может получать конфигурацию.</span></label><div class="dialog-actions"><button id="node-delete" type="button" class="danger push-left" hidden>Удалить</button><button type="button" class="ghost" onclick="nodeDlg.close()">Отмена</button><button type="submit">Сохранить</button></div></form></dialog>
+
+<dialog id="assistant-dlg" aria-labelledby="assistant-title">
+  <h3 id="assistant-title">Настройки ассистента</h3>
+  <p id="assistant-number" class="mut"></p>
+  <form id="assistant-form">
+    <label for="assistant-greeting">Первая реплика</label>
+    <textarea id="assistant-greeting" name="greeting" maxlength="600" placeholder="Здравствуйте! Я голосовой ассистент. Чем могу помочь?"></textarea>
+    <label for="assistant-instructions">Правила разговора</label>
+    <textarea id="assistant-instructions" name="instructions" maxlength="5000" placeholder="Отвечай на языке клиента. Задавай по одному вопросу."></textarea>
+    <label for="assistant-knowledge">Услуги и готовые ответы</label>
+    <textarea id="assistant-knowledge" name="knowledge" maxlength="10000" placeholder="Услуги, цены, адрес, график и ответы на частые вопросы"></textarea>
+    <label for="assistant-handoff">Если нужен сотрудник</label>
+    <textarea id="assistant-handoff" name="handoff" maxlength="2000" placeholder="Когда предложить связаться с сотрудником и какой контакт назвать"></textarea>
+    <p class="mut">Настройки применяются к новым звонкам. Пустые поля используют поведение по умолчанию.</p>
+    <p id="assistant-error" role="status" style="color:var(--bad)" hidden></p>
+    <div class="dialog-actions">
+      <button id="assistant-cancel" type="button" class="ghost">Отмена</button>
+      <button id="assistant-save" type="submit" disabled>Сохранить</button>
+    </div>
+  </form>
+</dialog>
 <script>
 const MONEY_SCALE=10000,routeDlg=document.getElementById('route-dlg'),nodeDlg=document.getElementById('node-dlg');let state={nodes:[],routes:[]},loading=false;const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path,method='GET',body){const response=await fetch(path,{method,cache:'no-store',headers:{'Content-Type':'application/json','X-Money-Scale':String(MONEY_SCALE)},body:body===undefined?undefined:JSON.stringify(body)});if(!response.ok){let message=await response.text();try{message=JSON.parse(message).detail||message}catch(_){}throw new Error(message)}return response.json()}
 function notice(message='',error=false){const e=document.getElementById('notice');e.textContent=message;e.className=error?'error':''}
-function render(){document.getElementById('metric-nodes').textContent=state.nodes.length;document.getElementById('metric-routes').textContent=state.routes.length;document.getElementById('metric-active').textContent=state.routes.filter(r=>r.active).length;document.getElementById('nodes-body').innerHTML=state.nodes.map(n=>`<tr><td>${esc(n.name)}</td><td class="mono">${esc(n.node_key)}</td><td class="mono">${esc(n.public_ip||'—')}</td><td>${state.routes.filter(r=>r.node_id===n.id).length}</td><td>${n.active?'<span class="badge on">активен</span>':'<span class="badge off">выключен</span>'}</td><td><div class="actions"><button class="ghost small" onclick="openNodeEdit(${n.id})">Изменить</button></div></td></tr>`).join('')||'<tr><td colspan="6" class="empty">Добавьте выделенный буферный сервер</td></tr>';document.getElementById('routes-body').innerHTML=state.routes.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.originator_name)}<div class="mono mut">${r.originator_ip_list.map(esc).join('<br>')}</div></td><td class="mono">${esc(r.inbound_number)}</td><td>${esc(r.terminator_name)}</td><td class="mono">${esc(r.destination_uri)}</td><td>${esc(r.node_name)}<div class="mono mut">${esc(r.node_public_ip)}</div></td><td>${r.active?'<span class="badge on">активен</span>':'<span class="badge off">выключен</span>'}</td><td><div class="actions"><button class="ghost small" onclick="openRouteEdit(${r.id})">Изменить</button></div></td></tr>`).join('')||'<tr><td colspan="8" class="empty">Маршрутов пока нет</td></tr>'}
+function render(){document.getElementById('metric-nodes').textContent=state.nodes.length;document.getElementById('metric-routes').textContent=state.routes.length;document.getElementById('metric-active').textContent=state.routes.filter(r=>r.active).length;document.getElementById('nodes-body').innerHTML=state.nodes.map(n=>`<tr><td>${esc(n.name)}</td><td class="mono">${esc(n.node_key)}</td><td class="mono">${esc(n.public_ip||'—')}</td><td>${state.routes.filter(r=>r.node_id===n.id).length}</td><td>${n.active?'<span class="badge on">активен</span>':'<span class="badge off">выключен</span>'}</td><td><div class="actions"><button class="ghost small" onclick="openNodeEdit(${n.id})">Изменить</button></div></td></tr>`).join('')||'<tr><td colspan="6" class="empty">Добавьте выделенный буферный сервер</td></tr>';document.getElementById('routes-body').innerHTML=state.routes.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.originator_name)}<div class="mono mut">${r.originator_ip_list.map(esc).join('<br>')}</div></td><td class="mono">${esc(r.inbound_number)}</td><td>${esc(r.terminator_name)}</td><td class="mono">${esc(r.destination_uri)}</td><td>${esc(r.node_name)}<div class="mono mut">${esc(r.node_public_ip)}</div></td><td>${r.active?'<span class="badge on">активен</span>':'<span class="badge off">выключен</span>'}</td><td><div class="actions">${r.assistant_settings?`<button class="ghost small" onclick="openAssistantEdit(${r.id})">Настроить ассистента</button>`:''}<button class="ghost small" onclick="openRouteEdit(${r.id})">Изменить</button></div></td></tr>`).join('')||'<tr><td colspan="8" class="empty">Маршрутов пока нет</td></tr>'}
 async function load(){if(loading)return;loading=true;const s=document.getElementById('refresh-state');s.textContent='обновляю...';try{state=await api('/api/sip-buffer');render();s.textContent=`обновлено ${new Date().toLocaleTimeString()}`;notice()}catch(e){s.textContent='ошибка обновления';notice(e.message,true)}finally{loading=false}}
 function nodeOptions(selected){document.getElementById('route-node').innerHTML=state.nodes.map(n=>`<option value="${n.id}" ${n.active?'':'disabled'} ${n.id===selected?'selected':''}>${esc(n.name)} · ${esc(n.public_ip||n.node_key)}</option>`).join('')}
 function openRouteCreate(){if(!state.nodes.some(n=>n.active))return notice('Сначала добавьте активный буферный сервер.',true);document.getElementById('route-form').reset();document.getElementById('route-id').value='';nodeOptions(state.nodes.find(n=>n.active)?.id);document.getElementById('route-name').value='Lexico → SalesRender KZ';document.getElementById('route-originator').value='Lexico';document.getElementById('route-ips').value='195.219.39.9\n195.219.39.14\n195.219.39.39\n195.219.39.40';document.getElementById('route-number').value='77780032650';document.getElementById('route-terminator').value='SalesRender';document.getElementById('route-uri').value='sip:1ec1c7b49dd8d2378e31407c195a0fe2@kz.pbx.de.backend.salesrender.com';document.getElementById('route-delete').hidden=true;document.getElementById('route-title').textContent='Новый прямой маршрут';routeDlg.showModal()}
@@ -34,4 +55,62 @@ function openNodeCreate(){document.getElementById('node-form').reset();document.
 function openNodeEdit(id){const n=state.nodes.find(x=>x.id===id);if(!n)return;document.getElementById('node-id').value=n.id;document.getElementById('node-name').value=n.name;document.getElementById('node-key').value=n.node_key;document.getElementById('node-ip').value=n.public_ip||'';document.getElementById('node-notes').value=n.notes||'';document.getElementById('node-active').checked=Boolean(n.active);document.getElementById('node-delete').hidden=false;document.getElementById('node-title').textContent=n.name;nodeDlg.showModal()}
 document.getElementById('node-form').addEventListener('submit',async e=>{e.preventDefault();const id=Number(document.getElementById('node-id').value),body={name:document.getElementById('node-name').value.trim(),node_key:document.getElementById('node-key').value.trim().toLowerCase(),public_ip:document.getElementById('node-ip').value.trim(),notes:document.getElementById('node-notes').value.trim(),active:document.getElementById('node-active').checked};try{await api(id?`/api/sip-buffer/nodes/${id}`:'/api/sip-buffer/nodes',id?'PUT':'POST',body);nodeDlg.close();await load()}catch(err){notice(err.message,true)}});
 document.getElementById('node-delete').addEventListener('click',async()=>{const id=Number(document.getElementById('node-id').value);if(!id||!confirm('Удалить этот сервер?'))return;try{await api(`/api/sip-buffer/nodes/${id}`,'DELETE');nodeDlg.close();await load()}catch(e){notice(e.message,true)}});load();
+
+const assistantDialog = document.getElementById('assistant-dlg');
+const assistantForm = document.getElementById('assistant-form');
+const assistantSave = document.getElementById('assistant-save');
+const assistantCancel = document.getElementById('assistant-cancel');
+const assistantError = document.getElementById('assistant-error');
+const assistantFields = ['greeting', 'instructions', 'knowledge', 'handoff'];
+let assistantLoad = 0;
+let assistantSaving = false;
+
+function showAssistantError(message = '') {
+  assistantError.textContent = message;
+  assistantError.hidden = !message;
+}
+
+async function openAssistantEdit(id) {
+  const route = state.routes.find(item => item.id === id);
+  if (!route || assistantDialog.open) return;
+  const loadId = ++assistantLoad;
+  assistantForm.reset();
+  showAssistantError();
+  assistantSave.disabled = true;
+  assistantForm.dataset.routeId = id;
+  document.getElementById('assistant-number').textContent = '+' + route.inbound_number;
+  assistantDialog.showModal();
+  try {
+    const profile = await api(`/api/sip-buffer/routes/${id}/assistant`);
+    if (loadId !== assistantLoad || !assistantDialog.open) return;
+    for (const field of assistantFields) assistantForm.elements[field].value = profile[field];
+    assistantSave.disabled = false;
+  } catch (error) {
+    if (loadId === assistantLoad && assistantDialog.open) showAssistantError(error.message);
+  }
+}
+
+assistantCancel.addEventListener('click', () => assistantDialog.close());
+assistantDialog.addEventListener('cancel', event => {
+  if (assistantSaving) event.preventDefault();
+});
+assistantForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (assistantSave.disabled) return;
+  const id = assistantForm.dataset.routeId;
+  const profile = Object.fromEntries(assistantFields.map(field => [field, assistantForm.elements[field].value]));
+  assistantSaving = true;
+  assistantSave.disabled = assistantCancel.disabled = true;
+  showAssistantError();
+  try {
+    await api(`/api/sip-buffer/routes/${id}/assistant`, 'PUT', profile);
+    assistantDialog.close();
+    notice('Настройки ассистента сохранены для новых звонков.');
+  } catch (error) {
+    showAssistantError(error.message);
+  } finally {
+    assistantSaving = false;
+    assistantSave.disabled = assistantCancel.disabled = false;
+  }
+});
 </script></body></html>
